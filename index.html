@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC 대화 · WebGPU</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Noto+Sans+KR:wght@400;600&family=Nanum+Gothic+Coding&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>NPC 대화 <small>브라우저 안의 작은 LLM</small></h1>
+  <div class="model">
+    <select id="model" aria-label="모델"></select>
+    <button id="load" class="primary">모델 불러오기</button>
+  </div>
+  <div id="custom" class="custom" hidden>
+    <input id="customModel" placeholder="MLC 가중치 주소 (https://huggingface.co/.../xxx-MLC)">
+    <input id="customLib" placeholder="WebGPU wasm 주소 (https://.../xxx-webgpu.wasm)">
+  </div>
+  <div id="status" class="status"><div class="bar"><i id="bar"></i></div><span id="statusText">모델을 고르고 불러오세요. 첫 실행 때만 내려받습니다.</span></div>
+</header>
+
+<main>
+<nav class="tabs" id="tabs">
+  <button data-tab="chat" class="on">대화</button>
+  <button data-tab="npc">NPC</button>
+  <button data-tab="scene">장면</button>
+  <button data-tab="json">JSON</button>
+</nav>
+  <section id="chat" class="pane on">
+    <div class="who" id="who"></div>
+    <div id="log" class="log" aria-live="polite"></div>
+    <form id="form" class="input">
+      <select id="mode" aria-label="입력 종류">
+        <option value="say">말하기</option>
+        <option value="narrate">상황</option>
+      </select>
+      <input id="text" autocomplete="off" placeholder="NPC에게 말을 거세요" enterkeyhint="send">
+      <button id="send" class="primary" type="submit">보내기</button>
+      <button id="stop" type="button" hidden>멈춤</button>
+    </form>
+    <div class="row small">
+      <button id="reset" type="button">대화 초기화</button>
+      <span id="speed"></span>
+    </div>
+  </section>
+
+  <section id="npc" class="pane">
+    <label class="preset">예시 NPC <select id="npcPreset"></select></label>
+    <div id="npcFields" class="fields"></div>
+  </section>
+
+  <section id="scene" class="pane">
+    <label class="preset">예시 장면 <select id="scenePreset"></select></label>
+    <div id="sceneFields" class="fields"></div>
+  </section>
+
+  <section id="json" class="pane">
+    <p class="hint">게임에서 넘길 데이터 모양 그대로입니다. 고친 뒤 적용을 누르세요.</p>
+    <textarea id="jsonText" spellcheck="false" rows="18"></textarea>
+    <div class="row">
+      <button id="jsonApply" class="primary" type="button">적용</button>
+      <button id="jsonCopy" type="button">복사</button>
+      <span id="jsonMsg" class="small"></span>
+    </div>
+    <details>
+      <summary>모델에 들어가는 시스템 프롬프트 보기</summary>
+      <pre id="prompt"></pre>
+    </details>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

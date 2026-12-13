@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>게임 연동 예시</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#111;color:#eee;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);height:100dvh}
+@media(max-width:800px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}}
+aside{padding:16px;overflow:auto;border-right:1px solid #333}
+button{min-height:40px;margin:4px 4px 0 0;padding:0 12px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
+pre{font-size:12px;background:#000;padding:10px;border-radius:8px;white-space:pre-wrap;max-height:40vh;overflow:auto}
+iframe{border:0;width:100%;height:100%}
+</style>
+</head>
+<body>
+<aside>
+  <h2>가상의 MUD 게임 쪽</h2>
+  <p>오른쪽은 <code>index.html?embed=1</code>을 iframe으로 띄운 것입니다. 게임은 postMessage로 NPC와 장면을 넘기고 대답을 받습니다.</p>
+  <button id="ctx">브람 + 여관 장면 보내기</button>
+  <button id="ev">상황: 천둥이 친다</button>
+  <button id="hi">플레이어: "방 있소?"</button>
+  <button id="pay">플레이어: "*은화 세 닢을 내민다*"</button>
+  <h3>받은 메시지</h3>
+  <pre id="out"></pre>
+</aside>
+<iframe id="npc" src="index.html?embed=1&autoload" allow="webgpu"></iframe>
+<script type="module">
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js";
+const f = document.getElementById("npc");
+const send = (m) => f.contentWindow.postMessage(m, "*");
+const out = document.getElementById("out");
+let n = 0;
+window.addEventListener("message", (e) => {
+  if (e.source !== f.contentWindow || e.data?.type === "npc:token") return;
+  if (e.data?.type === "npc:progress" && e.data.progress < 1) return;
+  out.textContent = JSON.stringify(e.data) + "\n" + out.textContent;
+  // 행동 태그를 게임 로직에 연결하는 자리
+  if (e.data?.type === "npc:reply") for (const a of e.data.actions) console.log("게임 행동 실행:", a);
+});
+document.getElementById("ctx").onclick = () => send({ type: "npc:context", npc: NPC_PRESETS[0], scene: SCENE_PRESETS[0], reset: true });
+document.getElementById("ev").onclick = () => send({ type: "npc:narrate", text: "창밖에서 천둥이 크게 친다." });
+document.getElementById("hi").onclick = () => send({ type: "npc:say", text: "방 있소?", id: ++n });
+document.getElementById("pay").onclick = () => send({ type: "npc:say", text: "*은화 세 닢을 내민다* 하룻밤 묵겠소.", id: ++n });
+</script>
+</body>
+</html>

@@ -1,0 +1,295 @@
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js";
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const EMBED = params.has("embed");
+const MOCK = params.has("mock");
+const KEY = "npc-chat:v1";
+if (EMBED) document.body.classList.add("embed");
+
+// ---------- 폼 정의 ----------
+// type: text | area | list(줄마다 하나) | actions("id: 설명" 줄마다)
+const NPC_FIELDS = [
+  ["name", "이름", "text"], ["role", "역할", "text"],
+  ["appearance", "나이·외모", "text"], ["attitude", "플레이어를 대하는 태도", "text"],
+  ["personality", "성격", "area"], ["speechStyle", "말투", "area"],
+  ["background", "배경", "area", 1], ["goals", "목표", "area", 1],
+  ["knowledge", "알고 있는 것 (줄마다 하나)", "list", 1],
+  ["secrets", "비밀 (줄마다 하나)", "list", 1],
+  ["sampleLines", "말투 예시 대사 (줄마다 하나)", "list", 1],
+  ["actions", "게임 행동 (줄마다 'id: 설명')", "actions", 1],
+  ["rules", "추가 규칙 (선택)", "list", 1],
+];
+const SCENE_FIELDS = [
+  ["location", "장소", "text", 1], ["time", "시간", "text"], ["weather", "날씨", "text"],
+  ["description", "장면 묘사", "area", 1],
+  ["present", "함께 있는 인물 (줄마다)", "list"], ["items", "주변 물건 (줄마다)", "list"],
+  ["recentEvents", "방금 일어난 일 (줄마다)", "list", 1],
+  ["playerName", "플레이어 호칭", "text"], ["playerDescription", "플레이어 모습", "text"],
+];
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function renderFields(box, fields, prefix) {
+  box.innerHTML = fields.map(([k, label, type, wide]) => {
+    const id = `${prefix}_${k}`;
+    const input = type === "text"
+      ? `<input id="${id}" data-k="${k}">`
+      : `<textarea id="${id}" data-k="${k}" rows="${type === "area" ? 2 : 3}"></textarea>`;
+    return `<label class="${wide ? "wide" : ""}" for="${id}">${esc(label)}${input}</label>`;
+  }).join("");
+}
+function fillFields(box, fields, data) {
+  for (const [k, , type] of fields) {
+    const el = box.querySelector(`[data-k="${k}"]`);
+    const v = data?.[k];
+    el.value = type === "list" ? (v || []).join("\n")
+      : type === "actions" ? (v || []).map((a) => `${a.id}: ${a.desc || ""}`).join("\n")
+      : v ?? "";
+  }
+}
+function readFields(box, fields) {
+  const out = {};
+  for (const [k, , type] of fields) {
+    const v = box.querySelector(`[data-k="${k}"]`).value;
+    if (type === "list") out[k] = v.split("\n").map((s) => s.trim()).filter(Boolean);
+    else if (type === "actions") out[k] = v.split("\n").map((s) => s.trim()).filter(Boolean).map((s) => {
+      const i = s.indexOf(":");
+      return i < 0 ? { id: s } : { id: s.slice(0, i).trim(), desc: s.slice(i + 1).trim() };
+    });
+    else out[k] = v.trim();
+  }
+  return out;
+}
+
+// ---------- 상태 ----------
+const engine = new NpcEngine({ mock: MOCK, onProgress });
+let busy = false;
+let loaded = false;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ npc: currentNpc(), scene: currentScene(), model: $("model").value, custom: { model: $("customModel").value, model_lib: $("customLib").value } })); } catch {}
+}
+const currentNpc = () => readFields($("npcFields"), NPC_FIELDS);
+const currentScene = () => readFields($("sceneFields"), SCENE_FIELDS);
+
+function setContext(npc, scene, opts) {
+  if (npc) fillFields($("npcFields"), NPC_FIELDS, npc);
+  if (scene) fillFields($("sceneFields"), SCENE_FIELDS, scene);
+  syncContext(opts);
+}
+function syncContext(opts) {
+  const npc = currentNpc(), scene = currentScene();
+  const before = engine.history.length;
+  engine.setContext(npc, scene, opts);
+  if (before && !engine.history.length) clearLog("NPC가 바뀌어 대화를 새로 시작합니다.");
+  $("who").innerHTML = `<b>${esc(npc.name || "이름 없음")}</b> · ${esc(npc.role || "")}<br>${esc(scene.location || "")}${scene.time ? " · " + esc(scene.time) : ""}`;
+  $("jsonText").value = JSON.stringify({ npc, scene }, null, 2);
+  $("prompt").textContent = buildSystemPrompt(npc, scene);
+  save();
+}
+
+// ---------- 로그 ----------
+function addMsg(kind, name, text) {
+  const p = document.createElement("p");
+  p.className = `msg ${kind}`;
+  if (name) {
+    const n = document.createElement("span");
+    n.className = "n"; n.textContent = name;
+    p.append(n);
+  }
+  const t = document.createElement("span");
+  t.className = "t";
+  setRich(t, text);
+  p.append(t);
+  $("log").append(p);
+  $("log").scrollTop = $("log").scrollHeight;
+  return p;
+}
+// *몸짓* 은 흐리게
+function setRich(el, text) {
+  el.innerHTML = esc(text).replace(/\*([^*\n]+)\*/g, "<em>*$1*</em>");
+}
+function clearLog(note) {
+  $("log").innerHTML = "";
+  if (note) addMsg("sys", "", note);
+}
+
+// ---------- 모델 ----------
+function onProgress({ progress, text }) {
+  $("bar").style.width = `${Math.round((progress || 0) * 100)}%`;
+  $("statusText").textContent = text;
+  post({ type: "npc:progress", progress, text });
+}
+function setStatus(text, err) {
+  $("statusText").textContent = text;
+  $("status").classList.toggle("err", !!err);
+}
+
+async function loadModel(id = $("model").value) {
+  let custom;
+  if (id === "__custom__") {
+    custom = { model: $("customModel").value.trim(), model_lib: $("customLib").value.trim() };
+    if (!custom.model || !custom.model_lib) return setStatus("직접 빌드한 모델의 가중치 주소와 wasm 주소를 모두 넣으세요.", true);
+    id = custom.model.split("/").filter(Boolean).pop();
+  }
+  $("load").disabled = true;
+  setStatus("준비 중…");
+  try {
+    const used = await engine.load(id, custom);
+    loaded = true;
+    $("bar").style.width = "100%";
+    setStatus(`${used} 준비 완료`);
+    $("load").textContent = "모델 바꾸기";
+    post({ type: "npc:ready", model: used });
+  } catch (e) {
+    setStatus(`불러오기 실패: ${e.message || e}`, true);
+    post({ type: "npc:error", message: String(e.message || e) });
+  } finally {
+    $("load").disabled = false;
+    updateButtons();
+  }
+}
+
+function updateButtons() {
+  $("send").disabled = busy || !loaded;
+  $("stop").hidden = !busy;
+  $("send").hidden = busy;
+}
+
+// ---------- 대화 ----------
+async function say(text, id) {
+  if (busy) throw new Error("응답 생성 중입니다.");
+  if (!loaded) throw new Error("모델을 먼저 불러오세요.");
+  busy = true; updateButtons();
+  const npc = engine.npc;
+  if (text) addMsg("user", engine.scene.playerName || "모험가", text);
+  const p = addMsg("npc cursor", npc.name || "NPC", "");
+  const t = p.querySelector(".t");
+  const t0 = performance.now();
+  let n = 0;
+  try {
+    const r = await engine.say(text, {
+      onToken: (s) => {
+        n++;
+        setRich(t, s);
+        $("log").scrollTop = $("log").scrollHeight;
+        post({ type: "npc:token", id, text: s });
+      },
+    });
+    setRich(t, r.text || "*말이 없다*");
+    for (const a of r.actions) {
+      const b = document.createElement("span");
+      b.className = "act"; b.textContent = `행동: ${a}`;
+      p.append(document.createElement("br"), b);
+    }
+    const sec = (performance.now() - t0) / 1000;
+    $("speed").textContent = `${n}토큰 · ${(n / sec).toFixed(1)} 토큰/초`;
+    post({ type: "npc:reply", id, text: r.text, actions: r.actions });
+    return r;
+  } catch (e) {
+    setRich(t, `(오류: ${e.message || e})`);
+    post({ type: "npc:error", id, message: String(e.message || e) });
+    throw e;
+  } finally {
+    p.classList.remove("cursor");
+    busy = false; updateButtons();
+  }
+}
+
+function narrate(text) {
+  engine.narrate(text);
+  addMsg("narr", "", text);
+}
+
+// ---------- 게임 연동 (iframe postMessage) ----------
+// 들어오는 메시지: npc:context {npc, scene, reset}, npc:say {text, id}, npc:narrate {text}, npc:reset, npc:load {model}
+// 나가는 메시지: npc:ready, npc:progress, npc:token, npc:reply {text, actions}, npc:error
+function post(msg) {
+  if (window.parent !== window) window.parent.postMessage(msg, "*");
+}
+window.addEventListener("message", async (e) => {
+  const m = e.data;
+  if (!m || typeof m.type !== "string" || !m.type.startsWith("npc:")) return;
+  try {
+    if (m.type === "npc:context") setContext(m.npc, m.scene, { reset: !!m.reset });
+    else if (m.type === "npc:say") await say(String(m.text || ""), m.id);
+    else if (m.type === "npc:narrate") narrate(String(m.text || ""));
+    else if (m.type === "npc:reset") { engine.reset(); clearLog(); }
+    else if (m.type === "npc:load") await loadModel(m.model || $("model").value);
+  } catch (err) {
+    post({ type: "npc:error", id: m.id, message: String(err.message || err) });
+  }
+});
+
+// ---------- 초기화 ----------
+{
+  const saved = load();
+  $("model").innerHTML = MODELS.map((m) => `<option value="${m.id}">${esc(m.label)}</option>`).join("");
+  if (params.get("model")) $("model").value = params.get("model");
+  else if (saved.model && (saved.model === "__custom__" || MODELS.some((m) => m.id === saved.model))) $("model").value = saved.model;
+  if (saved.custom) { $("customModel").value = saved.custom.model || ""; $("customLib").value = saved.custom.model_lib || ""; }
+  const showCustom = () => ($("custom").hidden = $("model").value !== "__custom__");
+  showCustom();
+
+  $("npcPreset").innerHTML = `<option value="">직접 입력</option>` + NPC_PRESETS.map((p, i) => `<option value="${i}">${esc(p.name)} · ${esc(p.role)}</option>`).join("");
+  $("scenePreset").innerHTML = `<option value="">직접 입력</option>` + SCENE_PRESETS.map((p, i) => `<option value="${i}">${esc(p.location)}</option>`).join("");
+  renderFields($("npcFields"), NPC_FIELDS, "npc");
+  renderFields($("sceneFields"), SCENE_FIELDS, "scene");
+  setContext(saved.npc || NPC_PRESETS[0], saved.scene || SCENE_PRESETS[0]);
+  clearLog("예시 NPC와 장면이 들어 있습니다. 모델을 불러온 뒤 말을 걸어 보세요.");
+
+  $("npcPreset").onchange = (e) => e.target.value && setContext(NPC_PRESETS[e.target.value], null);
+  $("scenePreset").onchange = (e) => e.target.value && setContext(null, SCENE_PRESETS[e.target.value]);
+  $("npcFields").addEventListener("change", () => syncContext());
+  $("sceneFields").addEventListener("change", () => syncContext());
+
+  $("tabs").onclick = (e) => {
+    const tab = e.target.dataset?.tab;
+    if (!tab) return;
+    for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
+    for (const s of document.querySelectorAll(".pane")) s.classList.toggle("on", s.id === tab);
+  };
+  // 넓은 화면에서는 오른쪽에 NPC 탭을 기본으로
+  if (matchMedia("(min-width:900px)").matches) $("npc").classList.add("on"), $("tabs").children[1].classList.add("on");
+
+  $("load").onclick = () => loadModel();
+  $("model").onchange = () => { showCustom(); save(); };
+  $("custom").addEventListener("change", save);
+  $("form").onsubmit = (e) => {
+    e.preventDefault();
+    const text = $("text").value.trim();
+    if (!text) return;
+    $("text").value = "";
+    if ($("mode").value === "narrate") narrate(text);
+    else say(text).catch(() => {});
+  };
+  $("stop").onclick = () => engine.stop();
+  $("reset").onclick = () => { engine.reset(); clearLog("대화를 초기화했습니다."); };
+
+  $("jsonApply").onclick = () => {
+    try {
+      const d = JSON.parse($("jsonText").value);
+      setContext(d.npc, d.scene);
+      $("jsonMsg").textContent = "적용했습니다.";
+    } catch (e) {
+      $("jsonMsg").textContent = `JSON 오류: ${e.message}`;
+    }
+  };
+  $("jsonCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("jsonText").value); $("jsonMsg").textContent = "복사했습니다."; }
+    catch { $("jsonText").select(); $("jsonMsg").textContent = "선택해 두었습니다. 직접 복사하세요."; }
+  };
+
+  updateButtons();
+  NpcEngine.checkSupport().then((s) => {
+    if (!s.ok && !MOCK) setStatus(`WebGPU 사용 불가: ${s.reason} (Chrome 113+, Android Chrome 121+, iOS 26 Safari 필요)`, true);
+    else if (!s.f16 && !MOCK) setStatus("이 기기는 f16 셰이더가 없어 q4f32 모델로 받습니다(용량이 조금 큼).");
+  });
+  if (params.has("autoload") || MOCK) loadModel();
+  post({ type: "npc:boot" });
+}

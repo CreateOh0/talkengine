@@ -1,0 +1,84 @@
+:root{color-scheme:dark;--bg:#16152a;--panel:#1f1e3a;--line:#34325a;--ink:#ecebf5;--dim:#a9a6c9;--accent:#ff8a5b;--npc:#8fd8cc;--narr:#c9b8ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column;overflow-x:clip}
+button,select,input,textarea{font:inherit;color:inherit}
+button,select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#1a1020;font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,textarea{width:100%;background:#12112200;background:#121124;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px}
+textarea{resize:vertical;line-height:1.45}
+
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0;font:700 26px/1.1 "Gowun Batang",serif}
+h1 small{display:block;font:400 13px "Noto Sans KR",sans-serif;color:var(--dim);margin-top:4px}
+.model{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.model select{max-width:320px}
+.custom{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.custom[hidden]{display:none}
+@media(max-width:600px){.custom{grid-template-columns:minmax(0,1fr)}}
+.status{grid-column:1/-1;display:flex;gap:10px;align-items:center;font-size:13px;color:var(--dim)}
+.bar{flex:0 0 140px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.status.err{color:#ff9a9a}
+
+.tabs{display:none;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;background:none;color:var(--dim)}
+.tabs button.on{color:var(--ink);background:var(--panel)}
+
+main{flex:1;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-rows:auto 1fr;max-width:1400px;width:100%;margin:0 auto;align-items:start}
+.pane{padding:16px}
+#chat{grid-column:1;grid-row:1/3;border-right:1px solid var(--line);display:flex;flex-direction:column;height:calc(100dvh - 104px);position:sticky;top:0}
+.who{font-size:14px;color:var(--dim);padding-bottom:10px;border-bottom:1px dashed var(--line)}
+.who b{color:var(--npc);font:700 18px "Gowun Batang",serif}
+.log{flex:1;overflow-y:auto;padding:14px 2px;font:15px/1.7 "Nanum Gothic Coding",ui-monospace,monospace}
+.msg{margin:0 0 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg .n{font-weight:700;margin-right:6px}
+.msg.user .n{color:var(--accent)}
+.msg.npc .n{color:var(--npc)}
+.msg.narr{color:var(--narr);font-style:italic}
+.msg.sys{color:var(--dim);font-size:13px}
+.msg em{color:var(--dim)}
+.act{display:inline-block;margin:4px 6px 0 0;padding:1px 8px;border:1px solid var(--accent);border-radius:999px;color:var(--accent);font-size:12px;font-style:normal}
+.cursor::after{content:"▍";animation:blink 1s steps(1) infinite;color:var(--npc)}
+@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.cursor::after{animation:none}}
+.input{display:flex;gap:8px}
+.input select{flex:none}
+.input input{flex:1}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.small{font-size:13px;color:var(--dim)}
+.row.small button{min-height:36px;font-size:13px}
+
+.preset{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--dim);margin-bottom:12px}
+.preset select{flex:1}
+.fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px}
+.fields label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--dim)}
+.fields label.wide{grid-column:1/-1}
+.fields small{font-size:12px;opacity:.8}
+.hint{margin:0 0 8px;font-size:14px;color:var(--dim)}
+#jsonText{font:13px/1.5 "Nanum Gothic Coding",monospace}
+pre{white-space:pre-wrap;font-size:13px;background:#121124;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:50vh;overflow:auto}
+details summary{cursor:pointer;margin-top:14px;color:var(--dim);font-size:14px}
+
+/* 넓은 화면: 대화는 늘 왼쪽, 오른쪽은 탭으로 NPC·장면·JSON */
+@media (min-width:900px){
+  .tabs{display:flex;grid-column:2;grid-row:1}
+  .tabs [data-tab=chat]{display:none}
+  .pane:not(#chat){grid-column:2;grid-row:2;display:none}
+  .pane.on:not(#chat){display:block}
+}
+/* 좁은 화면: 네 탭으로 전환 */
+@media (max-width:899px){
+  header{grid-template-columns:1fr}
+  .model{justify-content:stretch}.model select{flex:1;max-width:none}
+  .tabs{display:flex}
+  main{display:block}
+  .pane{display:none}.pane.on{display:block}
+  #chat.on{display:flex;height:calc(100dvh - 190px);position:static;border:0}
+  .fields{grid-template-columns:minmax(0,1fr)}
+}
+body.embed header,body.embed .tabs{display:none}
+body.embed main{display:block}
+body.embed .pane{display:none}
+body.embed #chat{display:flex;height:100dvh;border:0;position:static}
