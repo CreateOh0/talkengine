@@ -201,7 +201,8 @@ async function say(text, id) {
     post({ type: "npc:reply", id, text: r.text, actions: r.actions });
     return r;
   } catch (e) {
-    setRich(t, `(오류: ${e.message || e})`);
+    const msg = /not loaded/i.test(String(e.message || e)) ? "모델이 메모리에서 내려갔습니다. 위의 '모델 바꾸기'를 눌러 다시 불러와 주세요." : (e.message || e);
+    setRich(t, `(오류: ${msg})`);
     post({ type: "npc:error", id, message: String(e.message || e) });
     throw e;
   } finally {
@@ -295,9 +296,15 @@ window.addEventListener("message", async (e) => {
   };
 
   updateButtons();
-  NpcEngine.checkSupport().then((s) => {
-    if (!s.ok && !MOCK) setStatus(`WebGPU 사용 불가: ${s.reason} (Chrome 113+, Android Chrome 121+, iOS 26 Safari 필요)`, true);
-    else if (!s.f16 && !MOCK) setStatus("이 기기는 f16 셰이더가 없어 q4f32 모델로 받습니다(용량이 조금 큼).");
+  NpcEngine.checkSupport().then(async (s) => {
+    if (MOCK) return;
+    if (!s.ok) return setStatus(`WebGPU 사용 불가: ${s.reason} (Chrome 113+, Android Chrome 121+, iOS 26 Safari 필요)`, true);
+    if (!s.f16) setStatus("이 기기는 f16 셰이더가 없어 q4f32 모델로 받습니다(용량이 조금 큼).");
+    // 한 번 받아 둔 모델이면 새로고침해도 바로 불러온다
+    if (!params.has("autoload") && !loaded && (await NpcEngine.isCached($("model").value))) {
+      setStatus("저장된 모델을 불러오는 중…");
+      loadModel();
+    }
   });
   if (params.has("autoload") || MOCK) loadModel();
   post({ type: "npc:boot" });

@@ -174,6 +174,19 @@ export class NpcEngine {
 
   // custom: { model: "https://huggingface.co/<계정>/<MLC 가중치>", model_lib: "https://.../xxx-webgpu.wasm" }
   // mlc_llm으로 직접 컴파일한 모델(예: Kanana nano)을 쓸 때 넘긴다.
+  // 브라우저 캐시(IndexedDB)에 모델이 이미 있는지. 있으면 페이지를 열 때 바로 불러와도 된다.
+  static async isCached(modelId) {
+    try {
+      const support = await NpcEngine.checkSupport();
+      if (!support.ok) return false;
+      const id = support.f16 ? modelId : modelId.replace("q4f16_1", "q4f32_1");
+      const webllm = await import(WEBLLM_URL);
+      return await webllm.hasModelInCache(id, { ...webllm.prebuiltAppConfig, cacheBackend: "indexeddb" });
+    } catch {
+      return false;
+    }
+  }
+
   async load(modelId, custom) {
     if (this.mock) {
       this.engine = createMockEngine();
@@ -196,6 +209,7 @@ export class NpcEngine {
     const progress = (p) => this.onProgress({ progress: p.progress, text: p.text });
     if (!this.engine) {
       const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+      this.worker = worker;
       this.engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
         initProgressCallback: progress,
         appConfig,
@@ -206,6 +220,7 @@ export class NpcEngine {
       await this.engine.reload(id);
     }
     this.modelId = id;
+    this.lastLoad = { modelId, custom }; // 성공한 것만 기억해 복구에 쓴다
     return id;
   }
 
@@ -254,9 +269,31 @@ export class NpcEngine {
     return [{ role: "system", content: sys }, ...merged];
   }
 
+  // 폰에서는 앱 전환·메모리 부족으로 GPU 연결이 끊기면 WebLLM이 모델을 내려 버린다.
+  // 그러면 "Model not loaded" 오류가 나므로, 캐시에서 모델을 다시 불러와 한 번 더 시도한다.
+  async recover() {
+    if (!this.lastLoad || this.mock) throw new Error("모델이 아직 로드되지 않았습니다.");
+    this.onProgress({ progress: 0, text: "GPU 연결이 끊겨 모델을 다시 불러오는 중… (캐시에서 읽음)" });
+    try { this.worker?.terminate(); } catch {}
+    this.engine = null;
+    this.worker = null;
+    await this.load(this.lastLoad.modelId, this.lastLoad.custom);
+    this.onProgress({ progress: 1, text: `${this.modelId} 다시 준비 완료` });
+  }
+
   async say(text, { onToken } = {}) {
     if (!this.engine) throw new Error("모델이 아직 로드되지 않았습니다.");
     if (text && text.trim()) this.history.push({ role: "user", content: text.trim() });
+    try {
+      return await this.generate(onToken);
+    } catch (e) {
+      if (!/not loaded|device (was )?lost|DeviceLost/i.test(String(e?.message || e) + (e?.name || ""))) throw e;
+      await this.recover();
+      return await this.generate(onToken);
+    }
+  }
+
+  async generate(onToken) {
     const messages = this.buildMessages();
     const player = this.scene.playerName || "모험가";
     const req = {
