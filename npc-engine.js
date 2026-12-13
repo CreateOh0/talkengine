@@ -16,6 +16,8 @@ export const MODELS = [
   { id: "gemma3-1b-it-q4f16_1-MLC", label: "Gemma 3 1B · 기본, 폰용 (0.7GB)" },
   { id: "gemma-2-2b-it-q4f16_1-MLC", label: "Gemma 2 2B · 중간 (1.9GB)" },
   { id: "gemma-4-E2B-it-q4f16_1-MLC", label: "Gemma 4 E2B · 한국어 최고, 고사양 (3.4GB)" },
+  // 일부 Android GPU(Adreno 등)에서 f16 계산 중 GPU가 끊기는 경우를 위한 f32 빌드
+  { id: "gemma-2-2b-it-q4f32_1-MLC", label: "Gemma 2 2B · 폰 호환 f32 (2.5GB)" },
 ];
 
 const list = (v) => (Array.isArray(v) ? v : v ? String(v).split("\n") : []).map((s) => String(s).trim()).filter(Boolean);
@@ -218,13 +220,25 @@ export class NpcEngine {
       return await this._loadFresh(modelId, custom);
     } catch (e) {
       if (!isGpuError(e)) throw e;
-      // GPU가 한 번 끊긴 거라면 새 워커로 한 번만 더
-      this.onProgress({ progress: 0, text: "GPU 연결이 끊겨 처음부터 다시 불러오는 중…" });
+      // f16 빌드에서 GPU가 끊겼고 같은 모델의 f32 빌드가 있으면 그걸로 한 번 더
+      const f32 = modelId.replace("q4f16_1", "q4f32_1");
+      const hasF32 = f32 !== modelId && (await this._hasPrebuilt(f32));
+      this.onProgress({ progress: 0, text: hasF32 ? "f16 계산 중 GPU가 끊겨 f32 버전으로 다시 불러오는 중…" : "GPU 연결이 끊겨 처음부터 다시 불러오는 중…" });
       try {
-        return await this._loadFresh(modelId, custom);
+        return await this._loadFresh(hasF32 ? f32 : modelId, custom, { keepId: modelId });
       } catch (e2) {
-        throw new Error(`이 기기 GPU에서 모델을 유지하지 못했습니다. 다른 앱·탭을 닫고 다시 열어 보세요. (${e2.message || e2})`);
+        const tip = /1b/i.test(modelId) ? " 모델 목록의 'Gemma 2 2B · 폰 호환 f32'를 골라 보세요." : " 다른 앱·탭을 닫고 다시 열어 보세요.";
+        throw new Error(`이 기기 GPU에서 모델을 유지하지 못했습니다 (${this._stage || "불러오기"} 단계).${tip} [${e2.message || e2}]`);
       }
+    }
+  }
+
+  async _hasPrebuilt(id) {
+    try {
+      const webllm = await import(WEBLLM_URL);
+      return webllm.prebuiltAppConfig.model_list.some((m) => m.model_id === id);
+    } catch {
+      return false;
     }
   }
 
@@ -235,8 +249,9 @@ export class NpcEngine {
   }
 
   // 늘 새 워커·새 엔진으로 불러온다. 끊긴 엔진을 reload로 되살리면 이미 해제된 GPU 객체를 다시 쓰게 된다.
-  async _loadFresh(modelId, custom) {
+  async _loadFresh(modelId, custom, { keepId } = {}) {
     this._kill();
+    this._stage = "준비";
     if (this.mock) {
       this.engine = createMockEngine();
       this.modelId = modelId + " (mock)";
@@ -256,12 +271,18 @@ export class NpcEngine {
         { model_id: id, model: custom.model, model_lib: custom.model_lib, overrides: { context_window_size: this.contextWindow } },
       ];
     }
-    const worker = new Worker(new URL("./worker.js?v=20261213-0823", import.meta.url), { type: "module" });
+    // 폰에서는 컨텍스트 창을 2048로 줄여 KV 캐시 메모리를 아낀다
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
+    if (mobile) this.contextWindow = Math.min(this.contextWindow, 2048);
+    const chatOpts = mobile && !/MLC-1k$/.test(id) ? { context_window_size: this.contextWindow } : undefined;
+    this._stage = "모델 내려받기·GPU 올리기";
+    const worker = new Worker(new URL("./worker.js?v=20261213-0833", import.meta.url), { type: "module" });
     this.worker = worker;
     const engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
       initProgressCallback: (p) => this.onProgress({ progress: p.progress, text: p.text }),
       appConfig,
-    });
+    }, chatOpts);
+    this._stage = "첫 계산(워밍업)";
     // 워밍업: 첫 생성 때 몰리는 GPU 셰이더 컴파일을 미리 끝낸다.
     // 여기서 실패하면 엔진이 이미 망가진 것이므로 오류를 그대로 올려 새로 불러오게 한다.
     this.onProgress({ progress: 1, text: "GPU 준비 중… (첫 대답을 빠르게 하려고 한 번 미리 돌립니다)" });
@@ -270,9 +291,10 @@ export class NpcEngine {
       max_tokens: 2,
       stream: false,
     });
+    this._stage = "";
     this.engine = engine;
     this.modelId = id;
-    this.lastLoad = { modelId, custom };
+    this.lastLoad = { modelId: keepId || modelId, custom };
     return id;
   }
 
