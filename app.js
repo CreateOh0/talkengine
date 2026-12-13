@@ -301,7 +301,7 @@ window.addEventListener("message", async (e) => {
     if (!s.ok) return setStatus(`WebGPU 사용 불가: ${s.reason} (Chrome 113+, Android Chrome 121+, iOS 26 Safari 필요)`, true);
     if (!s.f16) setStatus("이 기기는 f16 셰이더가 없어 q4f32 모델로 받습니다(용량이 조금 큼).");
     // 한 번 받아 둔 모델이면 새로고침해도 바로 불러온다
-    if (!params.has("autoload") && !loaded && (await NpcEngine.isCached($("model").value))) {
+    if (!params.has("autoload") && !loaded && !$("load").disabled && (await NpcEngine.isCached($("model").value)) && !loaded && !$("load").disabled) {
       setStatus("저장된 모델을 불러오는 중…");
       loadModel();
     }

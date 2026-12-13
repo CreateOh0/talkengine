@@ -187,7 +187,21 @@ export class NpcEngine {
     }
   }
 
-  async load(modelId, custom) {
+  // 불러오기는 한 번에 하나만. 동시에 두 번 부르면(자동 불러오기 + 버튼 등) 엔진이 둘 생겨
+  // 폰 GPU 메모리가 터지고 mapAsync AbortError가 난다. 같은 모델이 이미 불러오는 중이면 그걸 기다린다.
+  load(modelId, custom) {
+    if (this._loading && this._loadingId === modelId) return this._loading;
+    const prev = this._loading || Promise.resolve();
+    const run = prev.catch(() => {}).then(() => this._load(modelId, custom));
+    this._loading = run;
+    this._loadingId = modelId;
+    const done = () => { if (this._loading === run) { this._loading = null; this._loadingId = null; } };
+    run.then(done, done);
+    return run;
+  }
+
+  async _load(modelId, custom) {
+    if (this.lastLoad?.modelId === modelId && this.engine && !this._broken) return this.modelId;
     if (this.mock) {
       this.engine = createMockEngine();
       this.modelId = modelId + " (mock)";
@@ -220,6 +234,7 @@ export class NpcEngine {
       await this.engine.reload(id);
     }
     this.modelId = id;
+    this._broken = false;
     this.lastLoad = { modelId, custom }; // 성공한 것만 기억해 복구에 쓴다
     return id;
   }
@@ -277,17 +292,19 @@ export class NpcEngine {
     try { this.worker?.terminate(); } catch {}
     this.engine = null;
     this.worker = null;
+    this._broken = true;
     await this.load(this.lastLoad.modelId, this.lastLoad.custom);
     this.onProgress({ progress: 1, text: `${this.modelId} 다시 준비 완료` });
   }
 
   async say(text, { onToken } = {}) {
+    if (this._loading) await this._loading.catch(() => {});
     if (!this.engine) throw new Error("모델이 아직 로드되지 않았습니다.");
     if (text && text.trim()) this.history.push({ role: "user", content: text.trim() });
     try {
       return await this.generate(onToken);
     } catch (e) {
-      if (!/not loaded|device (was )?lost|DeviceLost/i.test(String(e?.message || e) + (e?.name || ""))) throw e;
+      if (!/not loaded|device (was )?lost|DeviceLost|mapAsync|unmapped|Instance\.dispose/i.test(String(e?.message || e) + (e?.name || ""))) throw e;
       await this.recover();
       return await this.generate(onToken);
     }
