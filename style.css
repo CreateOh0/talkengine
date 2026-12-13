@@ -82,3 +82,4 @@ body.embed header,body.embed .tabs{display:none}
 body.embed main{display:block}
 body.embed .pane{display:none}
 body.embed #chat{display:flex;height:100dvh;border:0;position:static}
+.raw{color:var(--dim);font-size:12px;font-style:normal}

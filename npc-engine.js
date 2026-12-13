@@ -222,7 +222,7 @@ export class NpcEngine {
     }
     const progress = (p) => this.onProgress({ progress: p.progress, text: p.text });
     if (!this.engine) {
-      const worker = new Worker(new URL("./worker.js?v=20261213-0800", import.meta.url), { type: "module" });
+      const worker = new Worker(new URL("./worker.js?v=20261213-0804", import.meta.url), { type: "module" });
       this.worker = worker;
       this.engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
         initProgressCallback: progress,
@@ -242,7 +242,6 @@ export class NpcEngine {
         max_tokens: 2,
         stream: false,
       });
-      await this.engine.resetChat?.();
     } catch (e) {
       console.warn("warm-up failed", e);
     }
@@ -282,6 +281,7 @@ export class NpcEngine {
     const kept = [];
     for (let i = this.history.length - 1; i >= 0; i--) {
       const m = this.history[i];
+      if (!m.content.trim()) continue;
       budget -= m.content.length + 8;
       if (budget < 0) break;
       kept.unshift(m);
@@ -323,7 +323,7 @@ export class NpcEngine {
     }
   }
 
-  async generate(onToken) {
+  async generate(onToken, retry = false) {
     const messages = this.buildMessages();
     const player = this.scene.playerName || "모험가";
     const req = {
@@ -332,11 +332,15 @@ export class NpcEngine {
       ...this.gen,
       stop: [`\n${player}:`, "\n플레이어:"],
     };
+    // 다시 시도할 때는 조금 더 과감하게 뽑고 끊는 조건을 푼다
+    if (retry) { req.temperature = 0.9; delete req.stop; }
     if (/qwen3/i.test(this.modelId || "")) req.extra_body = { enable_thinking: false };
 
     let raw = "";
+    let finish = "";
     const chunks = await this.engine.chat.completions.create(req);
     for await (const c of chunks) {
+      finish = c.choices?.[0]?.finish_reason || finish;
       const d = c.choices?.[0]?.delta?.content || "";
       if (!d) continue;
       raw += d;
@@ -344,8 +348,17 @@ export class NpcEngine {
     }
     const out = cleanReply(raw, this.npc, this.scene);
     out.text = stripTics(out.text, this.tics);
+    console.debug("[npc] raw:", JSON.stringify(raw), "finish:", finish, "→", out);
+
+    // 빈 대답은 대화 기록에 넣지 않는다. 빈 대답이 기록에 쌓이면 모델이 계속 빈 대답만 따라 한다.
+    if (!out.text && !out.actions.length) {
+      if (!retry) return this.generate(onToken, true);
+      const last = this.history[this.history.length - 1];
+      if (last?.role === "user") this.history.pop();
+      return { ...out, raw, finish, empty: true };
+    }
     this.history.push({ role: "assistant", content: out.text + (out.actions.length ? " " + out.actions.map((a) => `[[${a}]]`).join(" ") : "") });
-    return { ...out, raw };
+    return { ...out, raw, finish };
   }
 
   async stop() {

@@ -1,10 +1,11 @@
-import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0800";
-import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0800";
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0804";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0804";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const EMBED = params.has("embed");
 const MOCK = params.has("mock");
+const DEBUG = params.has("debug");
 const KEY = "npc-chat:v1";
 if (EMBED) document.body.classList.add("embed");
 // 배포 버전 표시: 폰 브라우저가 예전 파일을 쓰고 있는지 바로 알 수 있게
@@ -199,7 +200,20 @@ async function say(text, id) {
         post({ type: "npc:token", id, text: s });
       },
     });
-    setRich(t, r.text || "*말이 없다*");
+    if (r.empty) {
+      // 원인을 알 수 있게 모델이 실제로 낸 글자를 보여 준다
+      setRich(t, `*대답을 만들지 못했습니다. 다시 말을 걸어 보세요.*`);
+      const d = document.createElement("small");
+      d.className = "raw";
+      d.textContent = `모델 원문: ${JSON.stringify(r.raw)} · 종료 이유: ${r.finish || "알 수 없음"}`;
+      p.append(document.createElement("br"), d);
+    } else setRich(t, r.text);
+    if (DEBUG && !r.empty) {
+      const d = document.createElement("small");
+      d.className = "raw";
+      d.textContent = `원문: ${JSON.stringify(r.raw)} · ${r.finish}`;
+      p.append(document.createElement("br"), d);
+    }
     for (const a of r.actions) {
       const b = document.createElement("span");
       b.className = "act"; b.textContent = `행동: ${a}`;
