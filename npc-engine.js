@@ -71,7 +71,8 @@ export function buildSystemPrompt(npc = {}, scene = {}) {
       `3. ${player}의 행동이나 대사를 대신 쓰지 않는다.`,
       `4. 위에 없는 사실은 지어내지 말고, ${name}답게 모른다고 하거나 얼버무린다.`,
       `5. AI, 모델, 게임 시스템에 대해서는 말하지 않는다. 늘 ${josa(name, "으로", "로")} 남는다.`,
-      list(npc.rules).length ? list(npc.rules).map((r, i) => `${i + 6}. ${r}`).join("\n") : "",
+      `6. 같은 단어나 감탄사를 문장 끝마다 붙이는 말버릇을 만들지 않는다. 말투 예시를 그대로 베끼지 않는다.`,
+      list(npc.rules).length ? list(npc.rules).map((r, i) => `${i + 7}. ${r}`).join("\n") : "",
     ]),
     actions.length
       ? block("행동", [
@@ -108,6 +109,21 @@ export function cleanReply(raw, npc = {}, scene = {}) {
   };
 }
 
+// 작은 모델이 문장마다 같은 단어("닻!" 같은)를 붙이는 말버릇을 걸러낸다.
+// 한 대답 안에서 2개 이상의 문장이 같은 짧은 끝말로 끝나면 말버릇으로 보고 지운다.
+// 한 번 걸린 말버릇은 tics에 기억해 두고 이후 대답에서도 지운다.
+const TIC_RE = /([\s,]+)([가-힣a-zA-Z]{1,3})([!?~.…]+)(?=\s|$)/g;
+export function stripTics(text, tics = new Set()) {
+  const found = new Map();
+  for (const m of text.matchAll(TIC_RE)) found.set(m[2], (found.get(m[2]) || 0) + 1);
+  // 서술어(좋아, 그렇군, 알았다 …)처럼 문장 끝에 오는 게 자연스러운 말은 말버릇으로 보지 않는다
+  const PRED = /[다요네지아어군게나까야죠라자니고해래데걸가오]$/;
+  for (const [w, n] of found) if (n >= 2 && !PRED.test(w)) tics.add(w);
+  if (!tics.size) return text;
+  const out = text.replace(TIC_RE, (all, sp, w, p) => (tics.has(w) ? p.replace(/[~…]/g, "") : all));
+  return out.replace(/\s+([!?.])/g, "$1").replace(/([!?.])[!?.]+/g, "$1").trim();
+}
+
 // 테스트·UI 개발용 가짜 엔진 (?mock=1)
 function createMockEngine() {
   return {
@@ -141,6 +157,7 @@ export class NpcEngine {
     this.npc = {};
     this.scene = {};
     this.history = []; // {role:'user'|'assistant', content}
+    this.tics = new Set(); // 걸러낸 말버릇
     this.gen = { temperature: 0.7, top_p: 0.9, max_tokens: 180, repetition_penalty: 1.1 };
   }
 
@@ -198,11 +215,12 @@ export class NpcEngine {
     const changedNpc = key(npc) !== key(this.npc);
     this.npc = npc || {};
     this.scene = scene || {};
-    if (reset || changedNpc) this.history = [];
+    if (reset || changedNpc) this.reset();
   }
 
   reset() {
     this.history = [];
+    this.tics = new Set();
   }
 
   // 게임 측 서술(예: "경비병이 문을 두드린다")을 대화에 끼워 넣는다
@@ -255,9 +273,10 @@ export class NpcEngine {
       const d = c.choices?.[0]?.delta?.content || "";
       if (!d) continue;
       raw += d;
-      onToken?.(cleanReply(raw, this.npc, this.scene).text);
+      onToken?.(stripTics(cleanReply(raw, this.npc, this.scene).text, new Set(this.tics)));
     }
     const out = cleanReply(raw, this.npc, this.scene);
+    out.text = stripTics(out.text, this.tics);
     this.history.push({ role: "assistant", content: out.text + (out.actions.length ? " " + out.actions.map((a) => `[[${a}]]`).join(" ") : "") });
     return { ...out, raw };
   }

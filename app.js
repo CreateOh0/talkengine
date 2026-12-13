@@ -69,7 +69,16 @@ let busy = false;
 let loaded = false;
 
 function load() {
-  try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; }
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY)) || {};
+    // 예전 예시 NPC의 말투 문구("~ 같은 말끝을 쓴다")가 '닻!' 말버릇을 부르던 문제: 저장본도 고쳐 준다
+    const old = NPC_PRESETS.find((p) => p.id === d.npc?.id || p.name === d.npc?.name);
+    if (old && /말끝을 쓴다|'~입니다', '~하십시오'/.test(d.npc.speechStyle || "")) {
+      d.npc.speechStyle = old.speechStyle;
+      d.npc.sampleLines = old.sampleLines;
+    }
+    return d;
+  } catch { return {}; }
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify({ npc: currentNpc(), scene: currentScene(), model: $("model").value, custom: { model: $("customModel").value, model_lib: $("customLib").value } })); } catch {}
