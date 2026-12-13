@@ -222,7 +222,7 @@ export class NpcEngine {
     }
     const progress = (p) => this.onProgress({ progress: p.progress, text: p.text });
     if (!this.engine) {
-      const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+      const worker = new Worker(new URL("./worker.js?v=20261213-0800", import.meta.url), { type: "module" });
       this.worker = worker;
       this.engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
         initProgressCallback: progress,
@@ -232,6 +232,19 @@ export class NpcEngine {
       this.engine.setInitProgressCallback?.(progress);
       this.engine.setAppConfig?.(appConfig);
       await this.engine.reload(id);
+    }
+    // 워밍업: 첫 생성 때 GPU 셰이더 컴파일이 몰려 첫 대답이 수십 초 걸리는 것을
+    // 불러오기 단계에서 미리 치른다. 한 토큰만 만들고 대화 상태는 비운다.
+    this.onProgress({ progress: 1, text: "GPU 준비 중… (첫 대답을 빠르게 하려고 한 번 미리 돌립니다)" });
+    try {
+      await this.engine.chat.completions.create({
+        messages: [{ role: "system", content: "짧게 답한다." }, { role: "user", content: "안녕" }],
+        max_tokens: 2,
+        stream: false,
+      });
+      await this.engine.resetChat?.();
+    } catch (e) {
+      console.warn("warm-up failed", e);
     }
     this.modelId = id;
     this._broken = false;

@@ -1,5 +1,5 @@
-import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js";
-import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js";
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0800";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0800";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -7,6 +7,9 @@ const EMBED = params.has("embed");
 const MOCK = params.has("mock");
 const KEY = "npc-chat:v1";
 if (EMBED) document.body.classList.add("embed");
+// 배포 버전 표시: 폰 브라우저가 예전 파일을 쓰고 있는지 바로 알 수 있게
+const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+document.querySelector("h1 small").textContent += ` · ${VERSION}`;
 
 // ---------- 폼 정의 ----------
 // type: text | area | list(줄마다 하나) | actions("id: 설명" 줄마다)
@@ -181,9 +184,15 @@ async function say(text, id) {
   const t = p.querySelector(".t");
   const t0 = performance.now();
   let n = 0;
+  // 첫 토큰이 나올 때까지 기다린 시간을 보여 줘서 멈춘 게 아니란 걸 알린다
+  const tick = setInterval(() => {
+    if (!n) setRich(t, `*생각하는 중… ${Math.round((performance.now() - t0) / 1000)}초*`);
+  }, 1000);
+  let tFirst = 0;
   try {
     const r = await engine.say(text, {
       onToken: (s) => {
+        if (!n) tFirst = performance.now();
         n++;
         setRich(t, s);
         $("log").scrollTop = $("log").scrollHeight;
@@ -196,8 +205,9 @@ async function say(text, id) {
       b.className = "act"; b.textContent = `행동: ${a}`;
       p.append(document.createElement("br"), b);
     }
-    const sec = (performance.now() - t0) / 1000;
-    $("speed").textContent = `${n}토큰 · ${(n / sec).toFixed(1)} 토큰/초`;
+    const wait = ((tFirst || performance.now()) - t0) / 1000;
+    const gen = (performance.now() - (tFirst || t0)) / 1000 || 1;
+    $("speed").textContent = `첫 글자까지 ${wait.toFixed(1)}초 · ${(n / gen).toFixed(1)} 토큰/초`;
     post({ type: "npc:reply", id, text: r.text, actions: r.actions });
     return r;
   } catch (e) {
@@ -206,6 +216,7 @@ async function say(text, id) {
     post({ type: "npc:error", id, message: String(e.message || e) });
     throw e;
   } finally {
+    clearInterval(tick);
     p.classList.remove("cursor");
     busy = false; updateButtons();
   }

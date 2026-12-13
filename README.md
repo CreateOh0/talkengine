@@ -90,3 +90,7 @@ const r = await npc.say("방 있소?", { onToken: (t) => render(t) });
 | `{type:"npc:load", model}` | 모델 불러오기·변경 |
 
 받는 메시지: `npc:boot`, `npc:progress`, `npc:ready`, `npc:token {id,text}`, `npc:reply {id,text,actions}`, `npc:error {id,message}`.
+
+## 배포할 때
+
+GitHub Pages는 JS 파일을 최대 10분까지 캐시합니다. 파일을 고친 뒤에는 `./bump-version.sh`를 실행해 주소의 `?v=` 값을 바꾼 다음 올리세요. 화면 제목 옆에 지금 쓰고 있는 버전이 표시됩니다.
