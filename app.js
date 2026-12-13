@@ -1,5 +1,5 @@
-import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0804";
-import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0804";
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0808";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0808";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -324,6 +324,7 @@ window.addEventListener("message", async (e) => {
   NpcEngine.checkSupport().then(async (s) => {
     if (MOCK) return;
     if (!s.ok) return setStatus(`WebGPU 사용 불가: ${s.reason} (Chrome 113+, Android Chrome 121+, iOS 26 Safari 필요)`, true);
+    $("speed").textContent = `기기: ${s.info}`;
     if (!s.f16) setStatus("이 기기는 f16 셰이더가 없어 q4f32 모델로 받습니다(용량이 조금 큼).");
     // 페이지에 들어오면 바로 불러온다 (처음이면 내려받고, 받아 둔 게 있으면 캐시에서 읽음)
     if (!loaded && !$("load").disabled) loadModel();

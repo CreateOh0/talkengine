@@ -124,6 +124,12 @@ export function stripTics(text, tics = new Set()) {
   return out.replace(/\s+([!?.])/g, "$1").replace(/([!?.])[!?.]+/g, "$1").trim();
 }
 
+// 폰 GPU가 끊기거나(메모리 부족, 앱 전환) WebLLM이 모델을 내렸을 때 나는 오류들
+export function isGpuError(e) {
+  const m = `${e?.name || ""} ${e?.message || e}`;
+  return /not loaded|device (was )?lost|DeviceLost|mapAsync|unmapped|dispose|AbortError|GPU/i.test(m);
+}
+
 // 테스트·UI 개발용 가짜 엔진 (?mock=1)
 function createMockEngine() {
   return {
@@ -166,7 +172,11 @@ export class NpcEngine {
     try {
       const adapter = await navigator.gpu.requestAdapter();
       if (!adapter) return { ok: false, reason: "WebGPU 어댑터를 찾지 못했습니다." };
-      return { ok: true, f16: adapter.features.has("shader-f16") };
+      const i = adapter.info || {};
+      const gpu = [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") || "알 수 없는 GPU";
+      const mb = Math.round((adapter.limits?.maxBufferSize || 0) / 1048576);
+      const f16 = adapter.features.has("shader-f16");
+      return { ok: true, f16, info: `${gpu} · f16 ${f16 ? "지원" : "미지원"} · 최대 버퍼 ${mb}MB` };
     } catch (e) {
       return { ok: false, reason: String(e) };
     }
@@ -187,24 +197,48 @@ export class NpcEngine {
     }
   }
 
-  // 불러오기는 한 번에 하나만. 동시에 두 번 부르면(자동 불러오기 + 버튼 등) 엔진이 둘 생겨
-  // 폰 GPU 메모리가 터지고 mapAsync AbortError가 난다. 같은 모델이 이미 불러오는 중이면 그걸 기다린다.
-  load(modelId, custom) {
-    if (this._loading && this._loadingId === modelId) return this._loading;
-    const prev = this._loading || Promise.resolve();
-    const run = prev.catch(() => {}).then(() => this._load(modelId, custom));
-    this._loading = run;
-    this._loadingId = modelId;
-    const done = () => { if (this._loading === run) { this._loading = null; this._loadingId = null; } };
-    run.then(done, done);
+  // 엔진에 대한 모든 작업(불러오기, 대답 생성)은 이 줄에 세워 한 번에 하나씩만 돈다.
+  // 불러오기와 생성이 겹치거나 두 번 불러오면 폰 GPU가 터져
+  // mapAsync AbortError, "already been disposed" 같은 오류가 난다.
+  _enqueue(fn) {
+    const run = (this._q || Promise.resolve()).catch(() => {}).then(fn);
+    this._q = run;
     return run;
   }
 
-  async _load(modelId, custom) {
-    if (this.lastLoad?.modelId === modelId && this.engine && !this._broken) return this.modelId;
+  load(modelId, custom) {
+    return this._enqueue(() => this._loadWithRetry(modelId, custom));
+  }
+
+  async _loadWithRetry(modelId, custom) {
+    if (this.engine && this.lastLoad?.modelId === modelId) return this.modelId;
+    try {
+      return await this._loadFresh(modelId, custom);
+    } catch (e) {
+      if (!isGpuError(e)) throw e;
+      // GPU가 한 번 끊긴 거라면 새 워커로 한 번만 더
+      this.onProgress({ progress: 0, text: "GPU 연결이 끊겨 처음부터 다시 불러오는 중…" });
+      try {
+        return await this._loadFresh(modelId, custom);
+      } catch (e2) {
+        throw new Error(`이 기기 GPU에서 모델을 유지하지 못했습니다. 다른 앱·탭을 닫고 다시 열어 보세요. (${e2.message || e2})`);
+      }
+    }
+  }
+
+  _kill() {
+    try { this.worker?.terminate(); } catch {}
+    this.worker = null;
+    this.engine = null;
+  }
+
+  // 늘 새 워커·새 엔진으로 불러온다. 끊긴 엔진을 reload로 되살리면 이미 해제된 GPU 객체를 다시 쓰게 된다.
+  async _loadFresh(modelId, custom) {
+    this._kill();
     if (this.mock) {
       this.engine = createMockEngine();
       this.modelId = modelId + " (mock)";
+      this.lastLoad = { modelId, custom };
       this.onProgress({ progress: 1, text: "모의 엔진 준비 완료" });
       return this.modelId;
     }
@@ -220,34 +254,23 @@ export class NpcEngine {
         { model_id: id, model: custom.model, model_lib: custom.model_lib, overrides: { context_window_size: this.contextWindow } },
       ];
     }
-    const progress = (p) => this.onProgress({ progress: p.progress, text: p.text });
-    if (!this.engine) {
-      const worker = new Worker(new URL("./worker.js?v=20261213-0804", import.meta.url), { type: "module" });
-      this.worker = worker;
-      this.engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
-        initProgressCallback: progress,
-        appConfig,
-      });
-    } else {
-      this.engine.setInitProgressCallback?.(progress);
-      this.engine.setAppConfig?.(appConfig);
-      await this.engine.reload(id);
-    }
-    // 워밍업: 첫 생성 때 GPU 셰이더 컴파일이 몰려 첫 대답이 수십 초 걸리는 것을
-    // 불러오기 단계에서 미리 치른다. 한 토큰만 만들고 대화 상태는 비운다.
+    const worker = new Worker(new URL("./worker.js?v=20261213-0808", import.meta.url), { type: "module" });
+    this.worker = worker;
+    const engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
+      initProgressCallback: (p) => this.onProgress({ progress: p.progress, text: p.text }),
+      appConfig,
+    });
+    // 워밍업: 첫 생성 때 몰리는 GPU 셰이더 컴파일을 미리 끝낸다.
+    // 여기서 실패하면 엔진이 이미 망가진 것이므로 오류를 그대로 올려 새로 불러오게 한다.
     this.onProgress({ progress: 1, text: "GPU 준비 중… (첫 대답을 빠르게 하려고 한 번 미리 돌립니다)" });
-    try {
-      await this.engine.chat.completions.create({
-        messages: [{ role: "system", content: "짧게 답한다." }, { role: "user", content: "안녕" }],
-        max_tokens: 2,
-        stream: false,
-      });
-    } catch (e) {
-      console.warn("warm-up failed", e);
-    }
+    await engine.chat.completions.create({
+      messages: [{ role: "system", content: "짧게 답한다." }, { role: "user", content: "안녕" }],
+      max_tokens: 2,
+      stream: false,
+    });
+    this.engine = engine;
     this.modelId = id;
-    this._broken = false;
-    this.lastLoad = { modelId, custom }; // 성공한 것만 기억해 복구에 쓴다
+    this.lastLoad = { modelId, custom };
     return id;
   }
 
@@ -297,30 +320,32 @@ export class NpcEngine {
     return [{ role: "system", content: sys }, ...merged];
   }
 
-  // 폰에서는 앱 전환·메모리 부족으로 GPU 연결이 끊기면 WebLLM이 모델을 내려 버린다.
-  // 그러면 "Model not loaded" 오류가 나므로, 캐시에서 모델을 다시 불러와 한 번 더 시도한다.
-  async recover() {
-    if (!this.lastLoad || this.mock) throw new Error("모델이 아직 로드되지 않았습니다.");
-    this.onProgress({ progress: 0, text: "GPU 연결이 끊겨 모델을 다시 불러오는 중… (캐시에서 읽음)" });
-    try { this.worker?.terminate(); } catch {}
-    this.engine = null;
-    this.worker = null;
-    this._broken = true;
-    await this.load(this.lastLoad.modelId, this.lastLoad.custom);
-    this.onProgress({ progress: 1, text: `${this.modelId} 다시 준비 완료` });
-  }
-
-  async say(text, { onToken } = {}) {
-    if (this._loading) await this._loading.catch(() => {});
-    if (!this.engine) throw new Error("모델이 아직 로드되지 않았습니다.");
-    if (text && text.trim()) this.history.push({ role: "user", content: text.trim() });
-    try {
-      return await this.generate(onToken);
-    } catch (e) {
-      if (!/not loaded|device (was )?lost|DeviceLost|mapAsync|unmapped|Instance\.dispose/i.test(String(e?.message || e) + (e?.name || ""))) throw e;
-      await this.recover();
-      return await this.generate(onToken);
-    }
+  // 대답 생성. GPU가 끊긴 오류면 새로 불러와 딱 한 번 다시 시도한다.
+  say(text, { onToken } = {}) {
+    const said = text && text.trim();
+    if (said) this.history.push({ role: "user", content: said });
+    const dropTurn = (e) => {
+      // 실패한 대사는 기록에서 뺀다 (다음 대사와 엉겨 붙지 않게)
+      const last = this.history[this.history.length - 1];
+      if (said && last?.role === "user" && last.content === said) this.history.pop();
+      throw e;
+    };
+    return this._enqueue(async () => {
+      if (!this.engine) {
+        if (!this.lastLoad) throw new Error("모델이 아직 로드되지 않았습니다.");
+        await this._loadWithRetry(this.lastLoad.modelId, this.lastLoad.custom);
+      }
+      try {
+        return await this.generate(onToken);
+      } catch (e) {
+        if (!isGpuError(e) || !this.lastLoad) throw e;
+        this.onProgress({ progress: 0, text: "GPU 연결이 끊겨 모델을 다시 불러오는 중… (캐시에서 읽음)" });
+        this._kill();
+        await this._loadWithRetry(this.lastLoad.modelId, this.lastLoad.custom);
+        this.onProgress({ progress: 1, text: `${this.modelId} 다시 준비 완료` });
+        return await this.generate(onToken);
+      }
+    }).catch(dropTurn);
   }
 
   async generate(onToken, retry = false) {
