@@ -15,7 +15,7 @@ python3 -m http.server 8000     # 또는 npx serve
 폰에서 시험하려면 HTTPS로 올려야 합니다(GitHub Pages, Cloudflare Pages, Netlify 등에 폴더째 올리면 끝). 같은 와이파이의 `http://192.168.x.x`로 열면 WebGPU가 꺼져 있습니다.
 
 - 지원 브라우저: Chrome/Edge 113+(PC), Android Chrome 121+, iOS 26 이상 Safari
-- 처음 한 번 모델을 내려받고(0.7~3.4GB) IndexedDB에 캐시합니다. 다음부터는 바로 뜹니다.
+- 페이지를 열면 바로 기본 모델을 불러옵니다. 처음 한 번 모델을 내려받고(0.7~3.4GB) IndexedDB에 캐시합니다. 다음부터는 바로 뜹니다.
 - `?mock=1`을 붙이면 모델 없이 가짜 응답으로 UI만 확인할 수 있습니다.
 
 ## 모델
@@ -79,7 +79,7 @@ const r = await npc.say("방 있소?", { onToken: (t) => render(t) });
 
 ### 2) iframe + postMessage
 
-`index.html?embed=1&autoload`를 iframe으로 띄우면 대화창만 보입니다.
+`index.html?embed=1`을 iframe으로 띄우면 대화창만 보이고, 열자마자 모델을 불러옵니다.
 
 | 보내는 메시지 | 내용 |
 |---|---|
