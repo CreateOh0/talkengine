@@ -1,12 +1,12 @@
-import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0808";
-import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0808";
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0813";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0813";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const EMBED = params.has("embed");
 const MOCK = params.has("mock");
 const DEBUG = params.has("debug");
-const KEY = "npc-chat:v1";
+const KEY = "npc-chat:v2"; // v2: 예시 NPC가 바뀌어 예전 저장본은 쓰지 않음
 if (EMBED) document.body.classList.add("embed");
 // 배포 버전 표시: 폰 브라우저가 예전 파일을 쓰고 있는지 바로 알 수 있게
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
@@ -21,7 +21,8 @@ const NPC_FIELDS = [
   ["background", "배경", "area", 1], ["goals", "목표", "area", 1],
   ["knowledge", "알고 있는 것 (줄마다 하나)", "list", 1],
   ["secrets", "비밀 (줄마다 하나)", "list", 1],
-  ["sampleLines", "말투 예시 대사 (줄마다 하나)", "list", 1],
+  ["examples", "예시 대화 (줄마다 '플레이어 대사 => NPC 대답')", "list", 1],
+  ["sampleLines", "말투 예시 대사 (예시 대화가 없을 때만 씀)", "list", 1],
   ["actions", "게임 행동 (줄마다 'id: 설명')", "actions", 1],
   ["rules", "추가 규칙 (선택)", "list", 1],
 ];
@@ -102,7 +103,7 @@ function syncContext(opts) {
   if (before && !engine.history.length) clearLog("NPC가 바뀌어 대화를 새로 시작합니다.");
   $("who").innerHTML = `<b>${esc(npc.name || "이름 없음")}</b> · ${esc(npc.role || "")}<br>${esc(scene.location || "")}${scene.time ? " · " + esc(scene.time) : ""}`;
   $("jsonText").value = JSON.stringify({ npc, scene }, null, 2);
-  $("prompt").textContent = buildSystemPrompt(npc, scene);
+  $("prompt").textContent = engine.buildMessages().map((m) => `[${m.role}]\n${m.content}`).join("\n\n");
   save();
 }
 

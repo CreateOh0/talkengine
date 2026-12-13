@@ -35,53 +35,48 @@ function josa(word, withFinal, without) {
   return word + (fin ? withFinal : without);
 }
 
-// 작은 모델은 긴 지시를 잘 못 따르므로 짧고 구체적으로 만든다.
-export function buildSystemPrompt(npc = {}, scene = {}) {
+// 작은 모델은 길고 구조가 복잡한 지시를 잘 못 따른다. 짧은 문장 몇 줄로 만들고,
+// 말투는 지시 대신 예시 대화(examples)로 보여 준다. 행동 태그는 쓸 때만 넣는다.
+export function buildSystemPrompt(npc = {}, scene = {}, { actions: useActions = true } = {}) {
   const name = npc.name || "NPC";
   const player = scene.playerName || "모험가";
-  const actions = Array.isArray(npc.actions) ? npc.actions.filter((a) => a && a.id) : [];
+  const actions = useActions && Array.isArray(npc.actions) ? npc.actions.filter((a) => a && a.id) : [];
+  const join = (v) => list(v).join(", ");
+  const sent = (label, v) => (v && String(v).trim() ? `${label}: ${String(v).trim()}` : "");
 
-  const parts = [
-    `너는 텍스트 머드 게임 속 인물 "${name}"이다. 지금부터 오직 ${josa(name, "으로", "로")}서 ${player}에게 말한다.`,
-    block("인물", [
-      line("역할", npc.role),
-      line("나이/외모", npc.appearance),
-      line("성격", npc.personality),
-      line("말투", npc.speechStyle),
-      line("배경", npc.background),
-      line("목표", npc.goals),
-      line(`${josa(player, "을", "를")} 대하는 태도`, npc.attitude),
-    ]),
-    block("알고 있는 것", list(npc.knowledge).map((s) => `- ${s}`)),
-    block("비밀 (함부로 말하지 않는다)", list(npc.secrets).map((s) => `- ${s}`)),
-    block("현재 장면", [
-      line("장소", scene.location),
-      line("시간", scene.time),
-      line("날씨", scene.weather),
-      line("묘사", scene.description),
-      line("함께 있는 인물", list(scene.present).join(", ")),
-      line("주변 물건", list(scene.items).join(", ")),
-      line(`${player}`, scene.playerDescription),
-      ...list(scene.recentEvents).map((s) => `- 방금 일어난 일: ${s}`),
-    ]),
-    block("말투 예시", list(npc.sampleLines).map((s) => `${name}: ${s}`)),
-    block("규칙", [
-      `1. 한국어로, ${npc.maxSentences || 3}문장 이내로 짧게 말한다.`,
-      `2. ${name}의 대사와 짧은 몸짓만 쓴다. 몸짓은 *별표* 안에 쓴다.`,
-      `3. ${player}의 행동이나 대사를 대신 쓰지 않는다.`,
-      `4. 위에 없는 사실은 지어내지 말고, ${name}답게 모른다고 하거나 얼버무린다.`,
-      `5. AI, 모델, 게임 시스템에 대해서는 말하지 않는다. 늘 ${josa(name, "으로", "로")} 남는다.`,
-      `6. 같은 단어나 감탄사를 문장 끝마다 붙이는 말버릇을 만들지 않는다. 말투 예시를 그대로 베끼지 않는다.`,
-      list(npc.rules).length ? list(npc.rules).map((r, i) => `${i + 7}. ${r}`).join("\n") : "",
-    ]),
+  const lines = [
+    `너는 ${josa(name, "이다", "다")}.${npc.role ? ` ${npc.role}.` : ""}${npc.appearance ? ` ${npc.appearance}.` : ""}`,
+    sent("성격", npc.personality),
+    sent("말투", npc.speechStyle),
+    sent("배경", npc.background),
+    sent("목표", npc.goals),
+    sent(`${josa(player, "을", "를")} 대하는 태도`, npc.attitude),
+    list(npc.knowledge).length ? `알고 있는 것: ${list(npc.knowledge).join(". ")}.` : "",
+    list(npc.secrets).length ? `비밀(쉽게 말하지 않는다): ${list(npc.secrets).join(". ")}.` : "",
+    "",
+    [scene.location, scene.time, scene.weather].some(Boolean) ? `지금 장소: ${[scene.location, scene.time, scene.weather].filter(Boolean).join(", ")}.` : "",
+    scene.description ? scene.description : "",
+    list(scene.present).length ? `함께 있는 사람: ${join(scene.present)}.` : "",
+    list(scene.items).length ? `주변 물건: ${join(scene.items)}.` : "",
+    list(scene.recentEvents).length ? `방금 일어난 일: ${list(scene.recentEvents).join(". ")}.` : "",
+    scene.playerDescription ? `${player}: ${scene.playerDescription}.` : "",
+    "",
+    `${player}의 말에 ${josa(name, "으로", "로")}서 한국어로 ${npc.maxSentences || 2}문장 이내로 짧게 대답한다. 따옴표는 쓰지 않는다. 몸짓은 *별표* 안에 짧게 쓴다. 모르는 것은 모른다고 한다.`,
+    ...list(npc.rules),
     actions.length
-      ? block("행동", [
-          `아래 행동을 실제로 할 때만 대답 맨 끝에 [[행동ID]]를 붙인다. 하지 않으면 붙이지 않는다.`,
-          ...actions.map((a) => `- [[${a.id}]] ${a.desc || ""}`.trim()),
-        ])
+      ? `행동을 실제로 할 때만 대답 끝에 태그를 붙인다: ${actions.map((a) => `[[${a.id}]]=${a.desc || a.id}`).join(", ")}. 그냥 대화할 때는 태그를 붙이지 않는다.`
       : "",
   ];
-  return parts.filter(Boolean).join("\n\n");
+  // 예시 대화가 없을 때만 예시 대사를 프롬프트에 넣는다
+  if (!examplePairs(npc).length && list(npc.sampleLines).length) lines.push(`말투 예시: ${list(npc.sampleLines).join(" / ")}`);
+  return lines.filter((l, i, arr) => l !== "" || (arr[i - 1] !== "" && i > 0)).join("\n").trim();
+}
+
+// "플레이어 대사 => NPC 대답" 형식의 예시 대화
+export function examplePairs(npc = {}) {
+  return list(npc.examples)
+    .map((l) => l.split("=>").map((x) => x.trim()))
+    .filter((p) => p.length === 2 && p[0] && p[1]);
 }
 
 // 게임 쪽이 쓸 수 있게 응답을 정리한다: 생각 블록, 이름 접두어, 다음 턴 흉내 제거 + 행동 태그 추출
@@ -103,6 +98,8 @@ export function cleanReply(raw, npc = {}, scene = {}) {
     return "";
   });
   const known = new Set((npc.actions || []).map((a) => a.id));
+  // 작은 모델이 대사 전체를 따옴표로 감싸는 버릇을 지운다
+  t = t.replace(/[“”"「」『』]/g, "");
   return {
     text: t.replace(/\n{3,}/g, "\n\n").trim(),
     actions: known.size ? actions.filter((a) => known.has(a)) : actions,
@@ -164,7 +161,9 @@ export class NpcEngine {
     this.scene = {};
     this.history = []; // {role:'user'|'assistant', content}
     this.tics = new Set(); // 걸러낸 말버릇
-    this.gen = { temperature: 0.7, top_p: 0.9, max_tokens: 180, repetition_penalty: 1.1 };
+    // 반복 패널티는 쓰지 않는다. 한국어는 '다', '이', '.' 같은 토큰을 한 문장에도 여러 번 쓰는데,
+    // 패널티를 걸면 이 토큰들이 깎여 '맄다', '닳' 같은 엉뚱한 글자가 나온다.
+    this.gen = { temperature: 0.5, top_p: 0.9, max_tokens: 120, repetition_penalty: 1.0, frequency_penalty: 0, presence_penalty: 0 };
   }
 
   static async checkSupport() {
@@ -254,7 +253,7 @@ export class NpcEngine {
         { model_id: id, model: custom.model, model_lib: custom.model_lib, overrides: { context_window_size: this.contextWindow } },
       ];
     }
-    const worker = new Worker(new URL("./worker.js?v=20261213-0808", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./worker.js?v=20261213-0813", import.meta.url), { type: "module" });
     this.worker = worker;
     const engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
       initProgressCallback: (p) => this.onProgress({ progress: p.progress, text: p.text }),
@@ -293,14 +292,21 @@ export class NpcEngine {
     this.history.push({ role: "user", content: `[상황] ${text}` });
   }
 
+  // 1B 모델은 행동 태그를 아무 때나 붙여서(인사에 열쇠 건네기 등) 끈다. 게임이 강제로 켜려면 useActions = true.
+  get actionsOn() {
+    if (typeof this.useActions === "boolean") return this.useActions;
+    return !/(^|[^0-9.])1b|0\.\d+b/i.test(this.modelId || this.lastLoad?.modelId || "");
+  }
+
   systemPrompt() {
-    return buildSystemPrompt(this.npc, this.scene);
+    return buildSystemPrompt(this.npc, this.scene, { actions: this.actionsOn });
   }
 
   // 컨텍스트 창(기본 4096 토큰)에 맞게 오래된 대화를 버린다. 한국어는 대략 1글자 ≈ 1토큰으로 보수적으로 잡는다.
   buildMessages() {
     const sys = this.systemPrompt();
-    let budget = this.contextWindow - this.gen.max_tokens - sys.length - 200;
+    const shotLen = examplePairs(this.npc).reduce((n, [u, a]) => n + u.length + a.length + 16, 0);
+    let budget = this.contextWindow - this.gen.max_tokens - sys.length - shotLen - 200;
     const kept = [];
     for (let i = this.history.length - 1; i >= 0; i--) {
       const m = this.history[i];
@@ -317,7 +323,15 @@ export class NpcEngine {
       if (prev && prev.role === m.role) prev.content += "\n" + m.content;
       else merged.push({ ...m });
     }
-    return [{ role: "system", content: sys }, ...merged];
+    // 예시 대화를 실제 대화 앞에 깐다: 작은 모델은 지시보다 예시를 훨씬 잘 따른다
+    const shots = examplePairs(this.npc).flatMap(([u, a]) => [{ role: "user", content: u }, { role: "assistant", content: a }]);
+    const msgs = [...shots, ...merged];
+    // Gemma는 system 역할이 없다. 공식 템플릿처럼 첫 user 턴 앞에 붙인다.
+    if (/gemma/i.test(this.modelId || "") && msgs.length && msgs[0].role === "user") {
+      msgs[0] = { role: "user", content: `${sys}\n\n${msgs[0].content}` };
+      return msgs;
+    }
+    return [{ role: "system", content: sys }, ...msgs];
   }
 
   // 대답 생성. GPU가 끊긴 오류면 새로 불러와 딱 한 번 다시 시도한다.
@@ -373,10 +387,11 @@ export class NpcEngine {
     }
     const out = cleanReply(raw, this.npc, this.scene);
     out.text = stripTics(out.text, this.tics);
+    if (!this.actionsOn) out.actions = [];
     console.debug("[npc] raw:", JSON.stringify(raw), "finish:", finish, "→", out);
 
     // 빈 대답은 대화 기록에 넣지 않는다. 빈 대답이 기록에 쌓이면 모델이 계속 빈 대답만 따라 한다.
-    if (!out.text && !out.actions.length) {
+    if (!out.text) {
       if (!retry) return this.generate(onToken, true);
       const last = this.history[this.history.length - 1];
       if (last?.role === "user") this.history.pop();

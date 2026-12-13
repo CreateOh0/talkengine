@@ -47,6 +47,7 @@ python3 -m http.server 8000     # 또는 npx serve
     "appearance": "...", "personality": "...", "speechStyle": "반말, 투박하게",
     "background": "...", "goals": "...", "attitude": "...",
     "knowledge": ["방 하나 은화 3닢"], "secrets": ["..."],
+    "examples": ["안녕하시오 => *고개를 든다* 어서 오게. 방이 필요한가?"],
     "sampleLines": ["방? 은화 세 닢이네."],
     "actions": [{ "id": "give_room_key", "desc": "돈을 받고 방 열쇠를 건넨다" }],
     "rules": [], "maxSentences": 3
@@ -58,6 +59,10 @@ python3 -m http.server 8000     # 또는 npx serve
   }
 }
 ```
+
+`examples`(예시 대화)는 실제 대화 앞에 깔리는 몇 턴짜리 시범이라 말투를 맞추는 데 가장 효과가 큽니다. NPC마다 2~3개 넣는 걸 권합니다.
+
+1B 모델은 행동 태그를 아무 때나 붙이는 경향이 있어 자동으로 끕니다(2B 이상에서만 켜짐). 강제로 켜려면 `npc.useActions = true`.
 
 `actions`를 주면 NPC가 그 행동을 할 때 대답 끝에 `[[give_room_key]]` 태그를 붙이고, 엔진이 이를 떼어 `actions` 배열로 돌려줍니다. 작은 모델이라 태그를 가끔 빠뜨리거나 잘못 붙일 수 있으니 게임 쪽에서 조건(돈을 냈는지 등)을 한 번 더 확인하세요.
 
