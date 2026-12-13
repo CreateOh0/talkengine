@@ -57,7 +57,7 @@ export const SCENE_PRESETS = [
   {
     id: "inn_night",
     location: "항구 마을 바다새 여관 1층 주점",
-    time: "비 오는 밤, 자정 가까이",
+    time: "자정 가까운 밤",
     weather: "폭우, 이따금 천둥",
     description: "기름 램프 몇 개만 켜져 있어 어둑하다. 젖은 나무 냄새와 생선 스튜 냄새가 섞여 있다.",
     present: ["브람(여관 주인)", "구석에서 졸고 있는 늙은 어부"],

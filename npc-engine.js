@@ -54,7 +54,10 @@ export function buildSystemPrompt(npc = {}, scene = {}, { actions: useActions = 
     list(npc.knowledge).length ? `알고 있는 것: ${list(npc.knowledge).join(". ")}.` : "",
     list(npc.secrets).length ? `비밀(쉽게 말하지 않는다): ${list(npc.secrets).join(". ")}.` : "",
     "",
-    [scene.location, scene.time, scene.weather].some(Boolean) ? `지금 장소: ${[scene.location, scene.time, scene.weather].filter(Boolean).join(", ")}.` : "",
+    // 장소·시간·날씨는 따로 이름표를 달아야 작은 모델이 "몇 시야?"에 시간 줄을 찾아 쓴다
+    sent("지금 있는 곳", scene.location),
+    sent("지금 시각", scene.time),
+    sent("날씨", scene.weather),
     scene.description ? scene.description : "",
     list(scene.present).length ? `함께 있는 사람: ${join(scene.present)}.` : "",
     list(scene.items).length ? `주변 물건: ${join(scene.items)}.` : "",
@@ -253,7 +256,7 @@ export class NpcEngine {
         { model_id: id, model: custom.model, model_lib: custom.model_lib, overrides: { context_window_size: this.contextWindow } },
       ];
     }
-    const worker = new Worker(new URL("./worker.js?v=20261213-0813", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./worker.js?v=20261213-0823", import.meta.url), { type: "module" });
     this.worker = worker;
     const engine = await webllm.CreateWebWorkerMLCEngine(worker, id, {
       initProgressCallback: (p) => this.onProgress({ progress: p.progress, text: p.text }),
@@ -337,7 +340,15 @@ export class NpcEngine {
   // 대답 생성. GPU가 끊긴 오류면 새로 불러와 딱 한 번 다시 시도한다.
   say(text, { onToken } = {}) {
     const said = text && text.trim();
-    if (said) this.history.push({ role: "user", content: said });
+    // 같은 질문을 다시 하면 앞선 대답이 마음에 안 든 것이다. 예전 문답을 기록에서 빼야
+    // 모델이 자기 예전 대답을 그대로 베끼지 않는다.
+    if (said) {
+      for (let i = this.history.length - 2; i >= 0; i--) {
+        const h = this.history[i];
+        if (h.role === "user" && h.content === said && this.history[i + 1]?.role === "assistant") this.history.splice(i, 2);
+      }
+      this.history.push({ role: "user", content: said });
+    }
     const dropTurn = (e) => {
       // 실패한 대사는 기록에서 뺀다 (다음 대사와 엉겨 붙지 않게)
       const last = this.history[this.history.length - 1];

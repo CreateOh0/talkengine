@@ -1,5 +1,5 @@
-import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0813";
-import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0813";
+import { NpcEngine, MODELS, buildSystemPrompt } from "./npc-engine.js?v=20261213-0823";
+import { NPC_PRESETS, SCENE_PRESETS } from "./presets.js?v=20261213-0823";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
